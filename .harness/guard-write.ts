@@ -22,9 +22,25 @@ const isAntigravity = Boolean(
   data && typeof data === "object" && "conversationId" in data && "toolCall" in data
 );
 
-// In Antigravity, inspect only toolCall so chat history (lastUserInput) does not cause false positives
-const targetPayload = isAntigravity ? data.toolCall : data;
-const serialized = JSON.stringify(targetPayload).toLowerCase().replace(/\\/g, "/");
+// Inspect only the target path or shell command (not file contents) to avoid false positives
+const targetPayload: Record<string, unknown> = isAntigravity
+  ? ((data.toolCall as Record<string, unknown>) || {})
+  : data;
+const argsObj = (targetPayload.args || targetPayload.tool_input || targetPayload.toolInput || targetPayload) as Record<
+  string,
+  unknown
+>;
+const pathOrCmd =
+  argsObj.Path ||
+  argsObj.path ||
+  argsObj.TargetFile ||
+  argsObj.target_file ||
+  argsObj.file_path ||
+  argsObj.CommandLine ||
+  argsObj.command ||
+  targetPayload;
+
+const serialized = JSON.stringify(pathOrCmd).toLowerCase().replace(/\\/g, "/");
 
 // Allow legitimate harness CLI invocations in shell commands
 const isLegitimateHarnessCall =
@@ -33,12 +49,14 @@ const isLegitimateHarnessCall =
 const touchesProtectedFile =
   serialized.includes(".agent/state.json") ||
   serialized.includes(".agent/history.jsonl") ||
+  serialized.includes(".agent/active-session") ||
+  serialized.includes(".agent/sessions/") ||
   serialized.includes("00-projected-state.mdc") ||
   serialized.includes("agents.md");
 
 if (touchesProtectedFile && !isLegitimateHarnessCall) {
   const msg =
-    "DENIED BY HARNESS: Direct edits to .agent/state.json, .agent/history.jsonl, 00-projected-state.mdc, or AGENTS.md are forbidden. Use 'node .harness/harness.mjs checkpoint' or 'fail'.";
+    "DENIED BY HARNESS: Direct edits to .agent/state.json, .agent/history.jsonl, .agent/sessions/, 00-projected-state.mdc, or AGENTS.md are forbidden. Use 'node .harness/harness.mjs checkpoint' or 'fail'.";
   if (isAntigravity) {
     console.log(
       JSON.stringify({
